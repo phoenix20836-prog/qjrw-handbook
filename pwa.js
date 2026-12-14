@@ -1688,3 +1688,180 @@
     if ('caches' in window) caches.delete(AUDIO_CACHE).then(refreshPanel);
   }
 })();
+
+/* ---- 道具亮燈外掛（2026-12-14）：劇本寫了誰負責的道具，選那個角色就亮；補上清單漏掉的道具。 ---- */
+(function () {
+  'use strict';
+  var PROPOWN = /* PROPOWN:BEGIN */true/* PROPOWN:END */;
+  // 各劇本的道具補充（網站.json「道具補充」）：{"act1": {"負責": {"字串": "角色"}, "加": ["道具（角色）"]}}
+  var PROPADD = /* PROPADD:BEGIN */{"act1": {"負責": {"香爐": "皇甫炎"}, "加": ["簪花（無憂）", "補藥（無憂）", "水果或小吃（皇甫炎）", "大氅（卓惟言）", "刀（卓惟言）", "裝無尾花的香囊（無憂）", "三枚銅錢手鏈（無憂）"]}, "act2": {"負責": {"15張小線索卡": "卓惟言＋無憂"}, "加": ["劍（卓惟言）", "羽林司腰牌（卓惟言）"]}, "act3": {"負責": {"2張庚帖": "卓惟言", "6張畫像": "皇甫炎", "凌少禹畫像": "皇甫炎", "6個錦囊": "無憂", "6張空白小卡": "無憂"}, "加": ["筆（無憂）", "白玉簪等簪子（無憂）", "髮飾（無憂）", "玉哨（無憂）", "兩顆黑芝麻湯圓（皇甫炎）", "蒙眼布（皇甫炎）", "司瑤本內夾的麥小萌信"]}, "act4": {"加": ["回信後的祈願錦囊（無憂）", "凌少禹心建人選話術（皇甫炎）"]}, "act5": {"負責": {"赤華清夜開場話術": "皇甫炎", "赤華審問小劇場": "皇甫炎", "清夜審問小劇場": "皇甫炎", "景澄告白話術": "皇甫炎", "赤華錦囊": "皇甫炎", "清夜錦囊": "皇甫炎"}, "加": ["蘇婉清自盡用髮簪（無憂）"]}, "act6": {"負責": {"8個酒杯": "卓惟言＋皇甫炎"}, "加": ["酒（卓惟言）", "兄長最後一封家書（皇甫炎）", "鏡子＋遮布（皇甫炎）", "第二封信（皇甫炎）", "上酒用黑袍（皇甫炎）", "步婉凝的眼罩", "皇帝賜的藥"]}, "act7": {"負責": {"8張系統大卡": "皇甫炎", "涼州軍卷軸": "無憂", "凌少禹話術": "無憂"}, "加": ["黑袍（無憂）", "眼罩（皇甫炎）", "刀（卓惟言）", "手槍（皇甫炎）", "面具＋黑袍（皇甫炎）"]}, "act8": {"負責": {"永昌城新城地圖": "皇甫炎", "凌少禹談判大卡": "卓惟言", "步婉凝談判大卡": "卓惟言", "景澄談判大卡": "無憂"}, "加": ["空白紙張＋版夾（皇甫炎）", "斷掉的白玉簪（無憂）", "黑袍（無憂）", "牧兒用劍（皇甫炎）", "永昌城執筆道具（無憂＋皇甫炎）"]}, "act9": {"負責": {"赤華登基小劇場": "無憂", "清夜登基小劇場": "無憂", "清夜輸出大卡": "無憂", "皇甫炎真實資訊": "卓惟言", "玉璽": "皇甫炎"}, "加": ["芝麻湯圓（皇甫炎）", "手槍（皇甫炎）", "面具＋臉上「囚」字（皇甫炎）", "仙女棒（卓惟言）", "黑袍（卓惟言）", "回現代結局（卓惟言）", "尋人傳單（皇甫炎）", "DLC換裝衣服（皇甫炎）"]}, "act10": {"負責": {"頭紗": "卓惟言", "西裝": "無憂", "步婉凝小劇場": "皇甫炎"}, "加": ["日式立柱（卓惟言）", "無憂結局掛布（皇甫炎＋卓惟言）", "楚雲錚的簪子（卓惟言）", "紅蓋頭（卓惟言）", "花瓣", "結局大卡（皇甫炎）", "黑袍（皇甫炎）", "司瑤輸出大卡", "儺戲面具（無憂）", "木犀花（卓惟言）", "簽名紙筆（皇甫炎）"]}}/* PROPADD:END */;
+  var PREP_VERB = '(?:準備|負責|提供|保管|攜帶|帶上|帶來|帶入|帶|拿出|拿|發放|發給|發|給出|交給|收回|佈置|布置|擺放|放置|擺|放|操作|控制|持有|手持|出示)';
+  var propHooked = false;
+
+  function roleNames() {
+    var out = [];
+    Array.prototype.forEach.call(document.querySelectorAll('.roles button[data-r]'), function (b) {
+      var r = (b.getAttribute('data-r') || '').trim();
+      if (r && out.indexOf(r) < 0) out.push(r);
+    });
+    return out;
+  }
+  function roleColor(name) {
+    var cards = document.querySelectorAll('.card[data-r]');
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].getAttribute('data-r') !== name) continue;
+      var c = cards[i].style.getPropertyValue('--c');
+      if (c) return { c: c.trim(), ct: (cards[i].style.getPropertyValue('--ct') || '').trim() };
+    }
+    return null;
+  }
+  function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function propOwners(text, roles) {
+    var t = (text || '').replace(/\s+/g, '');
+    var hit = [];
+    roles.forEach(function (r) {
+      var R = escRe(r);
+      var res = [
+        new RegExp('[（(【\\[]' + '[^）)】\\]]{0,6}' + R + '[^）)】\\]]{0,8}[）)】\\]]'),   // （梵音準備）（梵音）【梵音】
+        new RegExp('(?:由|請|給|交由|讓)' + R),                                               // 由梵音…
+        new RegExp(R + '(?:[、,，和與及&＆／/]' + '[^\\s，,。；;：:]{1,6}){0,3}(?:自己|親自|本人|先|提前|會|要|來|去)?' + PREP_VERB),   // 梵音準備／梵音、蘭辭負責／奧丁自己拿著
+        new RegExp(PREP_VERB + '(?:人|者|角色)?[：:]\\s*[^；;。]*' + R),                      // 準備：梵音
+        new RegExp('^' + R + '[：:]')                                                         // 梵音：xxx
+      ];
+      if (res.some(function (re) { return re.test(t); })) hit.push(r);
+    });
+    return hit;
+  }
+  function propRoots() {
+    var out = [];
+    Array.prototype.forEach.call(document.querySelectorAll('ul.items, ul.props-list:not(.rooms-list)'), function (ul) {
+      var h = ul.previousElementSibling;
+      var isProp = ul.closest('.sum-props, #p_props') ||
+        (h && /^H[2-4]$/.test(h.tagName) && /道具/.test(h.textContent || '')) ||
+        (ul.parentElement && ul.parentElement.classList.contains('rm') && /道具/.test(ul.parentElement.textContent || ''));
+      if (isProp) out.push(ul);
+    });
+    return out;
+  }
+  function propListIn(pane) {
+    var ul = pane.querySelector('.sum-props ul.items, .sum-props ul.props-list:not(.rooms-list)');
+    if (ul) return ul;
+    var hs = pane.querySelectorAll('h2,h3,h4');
+    for (var i = 0; i < hs.length; i++) {
+      if (hs[i].textContent.indexOf('道具') < 0) continue;
+      var n = hs[i].nextElementSibling;
+      if (n && n.tagName === 'UL' && (n.classList.contains('items') || n.classList.contains('props-list'))) return n;
+      ul = document.createElement('ul');
+      ul.className = 'items';
+      if (n && n.classList && n.classList.contains('mu') && /沒有明寫/.test(n.textContent)) n.parentNode.replaceChild(ul, n);
+      else hs[i].parentNode.insertBefore(ul, hs[i].nextSibling);
+      return ul;
+    }
+    return null;
+  }
+  function applyPropAdd() {
+    if (!PROPADD) return;
+    Object.keys(PROPADD).forEach(function (key) {
+      var cfg = PROPADD[key] || {};
+      var pane = document.getElementById('p_' + key);
+      if (!pane || pane.hasAttribute('data-lm-propadd')) return;
+      pane.setAttribute('data-lm-propadd', '');
+      var ul = propListIn(pane);
+      if (!ul) return;
+      var who = cfg['負責'] || {};
+      Object.keys(who).forEach(function (needle) {
+        Array.prototype.forEach.call(ul.querySelectorAll('li'), function (li) {
+          if (li.classList.contains('g') || li.hasAttribute('data-r') || li.querySelector('.lm-prop-who')) return;
+          if (li.textContent.indexOf(needle) < 0) return;
+          var sp = document.createElement('span');
+          sp.className = 'lm-prop-who';
+          sp.textContent = '（' + who[needle] + '）';
+          li.appendChild(sp);
+        });
+      });
+      var add = cfg['加'] || [];
+      if (!add.length) return;
+      var g = document.createElement('li');
+      g.className = 'g lm-prop-add';
+      g.textContent = '劇本內文補充';
+      ul.appendChild(g);
+      add.forEach(function (t) {
+        var li = document.createElement('li');
+        li.className = 'lm-prop-add';
+        li.textContent = t;
+        ul.appendChild(li);
+      });
+    });
+  }
+  function markPropOwners() {
+    applyPropAdd();
+    if (!PROPOWN) return;
+    var roles = roleNames();
+    if (!roles.length) return;
+    propRoots().forEach(function (ul) {
+      var groupOwners = [];
+      Array.prototype.forEach.call(ul.children, function (li) {
+        if (li.tagName !== 'LI') return;
+        if (li.classList.contains('g')) {
+          groupOwners = propOwners(li.textContent, roles);
+          return;
+        }
+        if (li.hasAttribute('data-r') && !li.hasAttribute('data-lm-prop')) return; // 頁面自己標的
+        var sum = li.querySelector('summary');
+        var own = propOwners(sum ? sum.textContent : li.textContent, roles);
+        if (!own.length) own = groupOwners;
+        if (!own.length) return;
+        li.setAttribute('data-r', own.join('＋'));
+        li.setAttribute('data-lm-prop', '');
+        li.classList.add('lm-prop-own');
+        var col = roleColor(own[0]);
+        if (col) { li.style.setProperty('--c', col.c); if (col.ct) li.style.setProperty('--ct', col.ct); }
+      });
+    });
+    applyPropMe();
+    if (propHooked) return;
+    propHooked = true;
+    document.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest && e.target.closest('.roles button');
+      if (b) setTimeout(applyPropMe, 0);
+    });
+  }
+  function applyPropMe() {
+    var on = document.querySelector('.roles button.on');
+    var me = on ? on.getAttribute('data-r') || '' : '';
+    Array.prototype.forEach.call(document.querySelectorAll('li[data-lm-prop]'), function (li) {
+      var parts = (li.getAttribute('data-r') || '').split(/[＋+]/).filter(Boolean);
+      var mine = !!me && parts.indexOf(me) >= 0;
+      li.classList.toggle('me', mine);
+      li.classList.toggle('dim', !!me && !mine);
+      if (mine) {
+        var col = roleColor(me);
+        if (col) { li.style.setProperty('--c', col.c); if (col.ct) li.style.setProperty('--ct', col.ct); }
+      }
+    });
+  }
+  function injectPropStyles() {
+    if (document.getElementById('lm-prop-style')) return;
+    var st = document.createElement('style');
+    st.id = 'lm-prop-style';
+    st.textContent = [
+    '.lm-prop-who{font-weight:600;white-space:nowrap}',
+    'li.lm-prop-own{list-style:none;margin:0 0 6px;padding:6px 10px;border:1px solid var(--bb,#EBD3DB);border-left:5px solid var(--c);border-radius:6px;background:var(--ct,transparent);transition:background .15s,border-color .15s,opacity .15s}',
+    'li.lm-prop-own.me{background:linear-gradient(180deg,color-mix(in srgb,var(--c) 20%,#fff) 0%,color-mix(in srgb,var(--c) 42%,#fff) 100%);border:2px solid var(--c);border-left-width:6px;padding:5px 9px;font-weight:700;color:#2A1B21;opacity:1;transform:translateY(-2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 3px 0 color-mix(in srgb,var(--c) 62%,#5a3a46),0 8px 16px rgba(80,40,55,.22)}',
+    'li.lm-prop-own.dim{opacity:.55}'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  var tries = 0;
+  function tick() {
+    if (document.querySelector('.roles button[data-r]') && document.querySelector('section.pane')) {
+      injectPropStyles();
+      markPropOwners();
+      return;
+    }
+    if (++tries < 600) setTimeout(tick, 500);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tick); else tick();
+  window.addEventListener('pageshow', function () { tries = 0; tick(); });
+})();
