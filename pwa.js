@@ -9,6 +9,9 @@
  * - 播放面板裡的拖拉進度條
  * - 明亮 / 暗色一鍵切換（手冊本身是暗色或亮色都可以）
  * - 防誤觸返回：不小心滑到「返回」時先關掉打開的面板，否則提示「再滑一次離開」
+ * - 終幕（C本第三幕）補上三個結局音頻的按鈕：簽書會配樂、來賓返場演繹、最終謝幕
+ * - 播放列改成精簡版面，頁面底部會自動留出播放列的高度，最下面的按鈕不會被擋住
+ * - 右下角的小圓鈕：按一下回最上面，再按一下回到剛剛看到的段落
  *
  * 這份是請君入甕自己的，和流氓手冊的 pwa.js 互不影響：快取名稱、儲存鍵、元素 id 都不同。
  * 兩本手冊在同一個 github.io 網域下，快取和 localStorage 是共用空間，所以名稱一定要分開。
@@ -43,6 +46,7 @@
   patchHistory();
   trackBlobAudio();
   patchDocumentClose();
+  patchDocumentWrite();
   patchMediaPlay();
   whenReady(initDocument);
 
@@ -103,6 +107,8 @@
     applyTheme();
     injectThemeButton();
     setTimeout(injectThemeButton, 1500);
+    initPlayerLayout();
+    injectTopButton();
     preloadAround();
     // 有些內容是腳本稍後才產生，晚一點再預載一次。
     setTimeout(preloadAround, 1500);
@@ -835,6 +841,213 @@
     seekBar.querySelector('[data-k="dur"]').textContent = fmt(d);
   }
 
+  // ---------------- 終幕的三個結局音頻 ----------------
+  // 手冊內容是加密的，改內容要重新加密一次。這三顆按鈕改成在解鎖的那一刻、
+  // 內容寫進頁面之前補進去，手冊自己的播放程式會把它們當成原本就有的按鈕（預載、播放、淡出都一樣）。
+  // 之後如果手冊重新產生時已經有這三顆（找得到 data-n="來賓返場演繹"），這裡就不會再加。
+  var ENDING_PANE = 'p_act10';
+  var ENDING_HEAD = '【返場演繹】';
+  var SIGN_SONG = 'A Broken Heart Heals with Time';
+
+  function patchDocumentWrite() {
+    var proto = Document.prototype;
+    var orig = proto.write;
+    if (!orig) return;
+    proto.write = function () {
+      var args = Array.prototype.slice.call(arguments);
+      if (this === document && typeof args[0] === 'string') {
+        try { args[0] = addEndingCues(args[0]); } catch (e) {}
+      }
+      return orig.apply(this, args);
+    };
+  }
+
+  function addEndingCues(html) {
+    var at = html.indexOf('id="' + ENDING_PANE + '"');
+    if (at < 0) return html;
+    var end = html.indexOf('</section>', at);
+    if (end < 0) return html;
+    var pane = html.slice(at, end);
+    if (pane.indexOf(ENDING_HEAD) < 0 || pane.indexOf('data-n="來賓返場演繹"') >= 0) return html;
+
+    var ver = (pane.match(/\.mp3\?v=([\w.-]+)"/) || [])[1];
+    var q = ver ? '?v=' + ver : '';
+    var act = (pane.match(/data-a="(\d+)"/) || [])[1] || '10';
+    function fileOf(name) {
+      var m = pane.match(new RegExp('data-n="' + name + '" data-f="([^"]+)"'));
+      return m ? m[1] : '音樂/' + encodeURIComponent(name) + '.mp3' + q;
+    }
+    function btn(ch, name, file, title, label) {
+      return '<button class="mp" data-ch="' + ch + '" data-a="' + act + '" data-n="' + name + '" data-f="' + file + '" title="' + title + '">' + label + '</button>';
+    }
+    var fSign = fileOf(SIGN_SONG);       // 簽書會配樂就是這首，手冊裡已經有
+    var fGuest = fileOf('來賓返場演繹');
+    var fFinal = fileOf('結尾_最終謝幕'); // 手冊裡已經有，只是按鈕沒寫名字
+    var tSign = '簽書會配樂《' + SIGN_SONG + '》';
+    var tFinal = '最終謝幕：你還有什麼想對支持你的讀者朋友們說的嗎';
+
+    // 1) 【返場演繹】標題下面放一排「結局音頻」。
+    var headAt = pane.indexOf(ENDING_HEAD + '</div>');
+    if (headAt >= 0) {
+      var cut = headAt + (ENDING_HEAD + '</div>').length;
+      var row = '<div class="qj-endcues"><span class="ml">結局音頻</span>' +
+        btn('m', SIGN_SONG, fSign, tSign, '▶ 簽書會配樂') +
+        btn('m', '來賓返場演繹', fGuest, '來賓返場演繹', '▶ 來賓返場演繹') +
+        btn('s', '最終謝幕', fFinal, tFinal, '▶ 最終謝幕') + '</div>';
+      pane = pane.slice(0, cut) + row + pane.slice(cut);
+    }
+
+    // 2) 原本沒寫名字的「▶ 音效」小按鈕，補上名字。
+    pane = pane.replace(/(data-n="結尾_最終謝幕"[^>]*>)▶ 音效(<\/button>)/, '$1▶ 音效：最終謝幕$2');
+
+    // 3) 這一幕最上面的清單也補上：環節 BGM 加「來賓返場演繹」、音效加「最終謝幕」，
+    //    《A Broken Heart Heals with Time》標明它就是簽書會配樂。
+    var sfxAt = pane.indexOf('<span class="ml">音效</span>');
+    if (sfxAt >= 0) {
+      var sfxClose = pane.indexOf('</div>', sfxAt);
+      if (sfxClose >= 0) pane = pane.slice(0, sfxClose) + btn('s', '最終謝幕', fFinal, tFinal, '▶ 音效：最終謝幕') + pane.slice(sfxClose);
+      var bgmClose = pane.lastIndexOf('</div>', sfxAt);
+      var bgmAt = pane.indexOf('<span class="ml">環節 BGM</span>');
+      if (bgmAt >= 0 && bgmClose > bgmAt) {
+        pane = pane.slice(0, bgmClose) + btn('m', '來賓返場演繹', fGuest, '來賓返場演繹', '▶ 音頻：來賓返場演繹') + pane.slice(bgmClose);
+        var top = pane.slice(0, bgmClose).replace('>▶ 音樂：' + SIGN_SONG + '</button>', '>▶ 音樂：' + SIGN_SONG + '（簽書會配樂）</button>');
+        pane = top + pane.slice(bgmClose);
+      }
+    }
+    return html.slice(0, at) + pane + html.slice(end);
+  }
+
+  // ---------------- 播放列版面 ----------------
+  // 播放列是固定在畫面底部的。原本頁面底部只留 150px，播放列打開後比這個高，
+  // 一幕最下面的「讀本 cue／下一幕讀本歌」就被蓋住。這裡把播放列的實際高度記在 --qj-pbar-h，
+  // 頁面底部的留白、左右兩顆小圓鈕和提示訊息都跟著它走（樣式在 injectStyles）。
+  var lastBarH = -1;
+
+  function initPlayerLayout() {
+    lastBarH = -1;
+    document.documentElement.setAttribute('data-qj-app', '1');
+    var bar = document.getElementById('pbar');
+    if (bar && !bar.__qjLayout) {
+      bar.__qjLayout = true;
+      try { if (window.ResizeObserver) new ResizeObserver(syncBarHeight).observe(bar); } catch (e) {}
+      try { if (window.MutationObserver) new MutationObserver(syncBarHeight).observe(bar, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); } catch (e) {}
+      window.addEventListener('resize', syncBarHeight);
+      window.addEventListener('orientationchange', function () { setTimeout(syncBarHeight, 300); });
+    }
+    syncBarHeight();
+    setTimeout(syncBarHeight, 600);
+  }
+
+  function syncBarHeight() {
+    var bar = document.getElementById('pbar');
+    var h = 0;
+    if (bar && isShown(bar)) h = Math.ceil(bar.getBoundingClientRect().height);
+    if (h === lastBarH) return;
+    lastBarH = h;
+    document.documentElement.style.setProperty('--qj-pbar-h', h + 'px');
+  }
+
+  // ---------------- 回最上面／回到剛剛的段落 ----------------
+  // 右下角的小圓鈕。第一下：記住現在看到的段落，捲到最上面（箭頭變成 ↓）。
+  // 第二下：回到剛剛那個段落。記的是「段落本身」而不是捲動距離，所以中間展開、收合或改字體大小也回得去。
+  // 自己捲回原來的位置、或切到別的幕，記憶就清掉，按鈕變回 ↑。
+  var topMemo = null;
+
+  function injectTopButton() {
+    if (!isUnlocked() || !document.body || document.getElementById('qj-top-btn')) return;
+    topMemo = null;
+    var b = document.createElement('button');
+    b.id = 'qj-top-btn';
+    b.type = 'button';
+    b.addEventListener('click', onTopButton);
+    document.body.appendChild(b);
+    window.addEventListener('scroll', onTopScroll, { passive: true });
+    document.addEventListener('click', function (e) {
+      var t = e.target && e.target.closest ? e.target.closest('.tabs button') : null;
+      if (t) { topMemo = null; setTimeout(refreshTopButton, 80); }
+    }, true);
+    refreshTopButton();
+  }
+
+  function pageY() {
+    return window.pageYOffset || document.documentElement.scrollTop || (document.body && document.body.scrollTop) || 0;
+  }
+
+  function scrollToY(y) {
+    var calm = false;
+    try { calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+    try { window.scrollTo({ top: y, behavior: calm ? 'auto' : 'smooth' }); } catch (e) { window.scrollTo(0, y); }
+  }
+
+  // 找出現在畫面最上面（頂部列下面）的那個段落。
+  function findAnchor() {
+    var pane = currentPane();
+    if (!pane || !document.elementFromPoint) return null;
+    var head = document.querySelector('header');
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    var vw = window.innerWidth || document.documentElement.clientWidth;
+    var y0 = 0;
+    if (head) { var hr = head.getBoundingClientRect(); if (hr.bottom > 0 && hr.bottom < vh * 0.7) y0 = hr.bottom; }
+    var xs = [0.5, 0.3, 0.7, 0.15, 0.85];
+    for (var dy = 10; dy <= 170; dy += 20) {
+      for (var i = 0; i < xs.length; i++) {
+        var el = document.elementFromPoint(vw * xs[i], y0 + dy);
+        if (!el || el === pane || !pane.contains(el)) continue;
+        if (el.closest('#pbar, [id^="qj-"]')) continue;
+        var block = el.closest('p, li, summary, h2, h3, h4, tr, .stage, .bkt-h, .mg, .readcue, .card, .chips, div, details') || el;
+        if (block === pane || !pane.contains(block)) block = el;
+        var r = block.getBoundingClientRect();
+        if (r.height > vh * 1.5) continue; // 點到的是整塊外框（兩段之間的空隙），換一個點再找
+        return { el: block, offset: r.top };
+      }
+    }
+    return null;
+  }
+
+  function onTopButton(e) {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    var y = pageY();
+    var pane = currentPane();
+    if (topMemo && topMemo.pane !== pane) topMemo = null;
+    if (topMemo) {
+      var m = topMemo;
+      topMemo = null;
+      var target = m.y;
+      if (m.el && m.el.isConnected && isShown(m.el)) target = y + m.el.getBoundingClientRect().top - m.offset;
+      scrollToY(Math.max(0, Math.round(target)));
+    } else if (y > 40) {
+      var a = findAnchor();
+      topMemo = { y: y, el: a ? a.el : null, offset: a ? a.offset : 0, pane: pane, armed: false };
+      scrollToY(0);
+    } else {
+      showBackToast('已經在最上面了');
+    }
+    refreshTopButton();
+  }
+
+  function onTopScroll() {
+    var m = topMemo;
+    if (m) {
+      var y = pageY();
+      // 先等捲動離開原來的位置（armed），之後如果自己又捲回原處，就不用再記了。
+      if (!m.armed) { if (y < m.y - Math.min(200, m.y / 2)) m.armed = true; }
+      else if (y >= m.y - 30) topMemo = null;
+    }
+    refreshTopButton();
+  }
+
+  function refreshTopButton() {
+    var b = document.getElementById('qj-top-btn');
+    if (!b) return;
+    var state = topMemo ? 'back' : (pageY() > 40 ? 'top' : 'idle');
+    if (b.getAttribute('data-state') === state) return;
+    b.setAttribute('data-state', state);
+    b.textContent = state === 'back' ? '↓' : '↑';
+    var label = state === 'back' ? '回到剛剛看到的段落' : '回到最上面';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+  }
+
   // ---------------- 明亮 / 暗色一鍵切換 ----------------
   // 手冊的配色寫在加密內容裡。這本手冊可能本來就是暗色（黑金古風），也可能是亮色，
   // 所以先看手冊原本的色系：和你選的一樣就照原樣顯示，不一樣才用「反轉亮度、保留色相」的濾鏡翻過來，
@@ -1069,7 +1282,7 @@
   }
 
   function tuneElement(el) {
-    if (el.closest('#qj-panel, #qj-update, #qj-offline-btn, #qj-seek, #qj-toast')) return;
+    if (el.closest('#qj-panel, #qj-update, #qj-offline-btn, #qj-top-btn, #qj-seek, #qj-toast')) return;
     var tag = el.tagName;
     if (tag === 'IMG' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'SVG' || tag === 'svg' || tag === 'SCRIPT' || tag === 'STYLE') return;
     var cs = getComputedStyle(el);
@@ -1218,11 +1431,11 @@
       '#qj-update{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:2147483646;display:flex;gap:10px;align-items:center;padding:10px 12px 10px 16px;border-radius:12px;background:#221c14;color:#ede3cf;border:1px solid #c9a45c;box-shadow:0 6px 24px rgba(0,0,0,.5);font:15px/1.3 "PingFang TC","Noto Sans TC",system-ui,sans-serif;white-space:nowrap}',
       '#qj-update button{border:0;border-radius:8px;padding:7px 12px;font:inherit;font-weight:650;background:#c9a45c;color:#1a1510}',
       '#qj-update button[data-a="later"]{background:transparent;color:#b8a789;padding:7px 6px}',
-      '#qj-toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,8px);z-index:2147483646;padding:9px 16px;border-radius:999px;background:rgba(26,21,16,.92);color:#ede3cf;font:15px/1.3 "PingFang TC","Noto Sans TC",system-ui,sans-serif;pointer-events:none;opacity:0;transition:opacity .18s,transform .18s;white-space:nowrap}',
+      '#qj-toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));bottom:calc(max(var(--qj-pbar-h,0px),env(safe-area-inset-bottom,0px)) + 64px);transform:translate(-50%,8px);z-index:2147483646;padding:9px 16px;border-radius:999px;background:rgba(26,21,16,.92);color:#ede3cf;font:15px/1.3 "PingFang TC","Noto Sans TC",system-ui,sans-serif;pointer-events:none;opacity:0;transition:opacity .18s,transform .18s;white-space:nowrap}',
       '#qj-toast.qj-on{opacity:1;transform:translate(-50%,0)}',
       'html,body{overscroll-behavior:none}',
       '[data-qj-hscroll]{overscroll-behavior-x:contain}',
-      '#qj-offline-btn{position:fixed;left:calc(10px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));z-index:2147483645;width:34px;height:34px;border-radius:50%;border:1px solid #5a4a32;background:rgba(26,21,16,.85);color:#c9a45c;font:16px/1 system-ui,sans-serif;opacity:.6;padding:0}',
+      '#qj-offline-btn{position:fixed;left:calc(10px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));bottom:calc(max(var(--qj-pbar-h,0px),env(safe-area-inset-bottom,0px)) + 10px);z-index:2147483645;width:34px;height:34px;border-radius:50%;border:1px solid #5a4a32;background:rgba(26,21,16,.85);color:#c9a45c;font:16px/1 system-ui,sans-serif;opacity:.6;padding:0}',
       '#qj-offline-btn[data-off="1"]{color:#e3a39a;opacity:.9}',
       '#qj-panel{position:fixed;inset:auto 0 0 0;z-index:2147483647;max-width:440px;margin:0 auto;padding:18px 18px calc(18px + env(safe-area-inset-bottom));background:#1c1814;color:#ede3cf;border:1px solid #5a4a32;border-radius:16px 16px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.6);font:15px/1.5 "PingFang TC","Noto Sans TC",system-ui,sans-serif}',
       '#qj-panel h2{margin:0 0 8px;font-size:17px;font-weight:650;letter-spacing:.06em}',
@@ -1244,12 +1457,36 @@
       F + '{filter:invert(1) hue-rotate(180deg)}',
       'html[data-qj-filter="from-light"]{background:#fff}',
       'html[data-qj-filter="from-dark"]{background:#14110e}',
-      [' img', ' video', ' picture', ' canvas', ' iframe', ' #bgimg', ' #qj-update', ' #qj-toast', ' #qj-panel', ' #qj-offline-btn'].map(function (s) { return F + s; }).join(',') + '{filter:invert(1) hue-rotate(180deg)}',
+      [' img', ' video', ' picture', ' canvas', ' iframe', ' #bgimg', ' #qj-update', ' #qj-toast', ' #qj-panel', ' #qj-offline-btn', ' #qj-top-btn'].map(function (s) { return F + s; }).join(',') + '{filter:invert(1) hue-rotate(180deg)}',
       F + ' picture img{filter:none}',
       // 原生暗色版：選中角色的台詞框往上浮、底下加陰影（不動頁面配色）。
       'html[data-qj-theme="dark"]:not([data-qj-filter]) .card.me{transform:translateY(-2px);filter:drop-shadow(0 6px 8px rgba(0,0,0,.6));position:relative;z-index:1}',
       'html[data-qj-theme="dark"] [data-qj-bg]{transition:box-shadow .2s ease,transform .2s ease}',
-      '#qj-theme-btn{white-space:nowrap}'
+      '#qj-theme-btn{white-space:nowrap}',
+      // 終幕「結局音頻」那一排
+      '.qj-endcues{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0 10px}',
+      // 右下角：回最上面／回到剛剛的段落
+      '#qj-top-btn{position:fixed;right:calc(10px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom));bottom:calc(max(var(--qj-pbar-h,0px),env(safe-area-inset-bottom,0px)) + 10px);z-index:2147483645;width:38px;height:38px;border-radius:50%;border:1px solid #c9a45c;background:rgba(26,21,16,.9);color:#e8c45e;font:700 19px/1 system-ui,sans-serif;padding:0;opacity:.85;box-shadow:0 3px 10px rgba(0,0,0,.45);transition:opacity .15s,background .15s,color .15s;-webkit-tap-highlight-color:transparent;touch-action:manipulation}',
+      '#qj-top-btn[data-state="idle"]{opacity:.35}',
+      '#qj-top-btn[data-state="back"]{background:#c9a45c;color:#1a1510;border-color:#f0d58a;opacity:1}',
+      // 頁面底部留白跟著播放列的高度走：播放列多高，最下面就多留多少，再加上兩顆小圓鈕的位置。
+      'html[data-qj-app] body{padding-bottom:222px;padding-bottom:calc(var(--qj-pbar-h,0px) + 72px + env(safe-area-inset-bottom,0px))}',
+      'html #toast{bottom:calc(var(--qj-pbar-h,0px) + 64px)}',
+      // 播放列精簡版面：歌名＋隱藏／關閉、進度條、五顆控制鈕排一列、狀態＋音量。
+      'html #pbar.show{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px 8px;padding-top:8px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}',
+      'html #pbar .pr{display:contents}',
+      'html #pbar .pl{grid-column:1;grid-row:1;min-width:0;text-align:left;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;word-break:break-word;line-height:1.3;font-weight:600}',
+      'html #pbar #bHide{grid-column:2;grid-row:1}',
+      'html #pbar #bClose{grid-column:3;grid-row:1}',
+      'html #pbar #qj-seek.qj-in-panel{grid-column:1/-1;grid-row:2;width:auto;padding:0 2px}',
+      'html #pbar .pc{grid-column:1/-1;grid-row:3;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1.15fr) minmax(0,1.6fr) minmax(0,1fr);gap:6px}',
+      'html #pbar .pc button{width:100%;min-width:0;box-sizing:border-box;min-height:38px;padding:3px 2px;gap:2px;font-size:12px;font-size:clamp(11px,3.2vw,13px);line-height:1.25;white-space:normal;word-break:keep-all;text-align:center}',
+      'html #pbar #pst{grid-column:1;grid-row:4;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}',
+      'html #pbar #vol{grid-column:2/-1;grid-row:4;width:128px;max-width:40vw;justify-self:end;margin:0}',
+      // 按「▼ 隱藏」之後只剩一列：歌名、狀態、展開。
+      'html #pbar.mini #qj-seek{display:none}',
+      'html #pbar.mini #pst{grid-column:2;grid-row:1;max-width:9em}',
+      'html #pbar.mini #bHide{grid-column:3;grid-row:1}'
     ].join('\n');
     document.head.appendChild(st);
   }
