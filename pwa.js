@@ -108,6 +108,7 @@
     injectThemeButton();
     setTimeout(injectThemeButton, 1500);
     initPlayerLayout();
+    initEndingAudioSync();
     injectTopButton();
     preloadAround();
     // 有些內容是腳本稍後才產生，晚一點再預載一次。
@@ -841,13 +842,17 @@
     seekBar.querySelector('[data-k="dur"]').textContent = fmt(d);
   }
 
-  // ---------------- 終幕的三個結局音頻 ----------------
-  // 手冊內容是加密的，改內容要重新加密一次。這三顆按鈕改成在解鎖的那一刻、
+  // ---------------- 終幕的結局音頻（獨立設置） ----------------
+  // 手冊內容是加密的，改內容要重新加密一次。這幾顆按鈕改成在解鎖的那一刻、
   // 內容寫進頁面之前補進去，手冊自己的播放程式會把它們當成原本就有的按鈕（預載、播放、淡出都一樣）。
-  // 之後如果手冊重新產生時已經有這三顆（找得到 data-n="來賓返場演繹"），這裡就不會再加。
+  // - 最終謝幕（音頻／音樂軌 ch=m）：保留開場問候人聲，中間純音樂拉長（無後段謝幕口播），方便魏司瑤發表感言。
+  // - 最終謝幕人聲（音效軌 ch=s）：將後段謝幕詞與掌聲單獨切成音效，播放時自動淡出背景音樂避免撞歌。
+  // 之後如果手冊重新產生時已經有這些按鈕（找得到 data-n="來賓返場演繹"），這裡就不會再加。
   var ENDING_PANE = 'p_act10';
   var ENDING_HEAD = '【返場演繹】';
   var SIGN_SONG = 'A Broken Heart Heals with Time';
+  var FINAL_BGM_FILE = '最終謝幕_音頻';
+  var FINAL_VOICE_FILE = '最終謝幕_謝幕人聲';
 
   function patchDocumentWrite() {
     var proto = Document.prototype;
@@ -880,41 +885,84 @@
     function btn(ch, name, file, title, label) {
       return '<button class="mp" data-ch="' + ch + '" data-a="' + act + '" data-n="' + name + '" data-f="' + file + '" title="' + title + '">' + label + '</button>';
     }
-    var fSign = fileOf(SIGN_SONG);       // 簽書會配樂就是這首，手冊裡已經有
+    var fSign = fileOf(SIGN_SONG);             // 簽書會配樂就是這首，手冊裡已經有
     var fGuest = fileOf('來賓返場演繹');
-    var fFinal = fileOf('結尾_最終謝幕'); // 手冊裡已經有，只是按鈕沒寫名字
+    var fFinalBgm = '音樂/' + encodeURIComponent(FINAL_BGM_FILE) + '.mp3' + q;
+    var fFinalVoice = '音樂/' + encodeURIComponent(FINAL_VOICE_FILE) + '.mp3' + q;
     var tSign = '簽書會配樂《' + SIGN_SONG + '》';
-    var tFinal = '最終謝幕：你還有什麼想對支持你的讀者朋友們說的嗎';
+    var tFinalBgm = '最終謝幕（音頻）：你還有什麼想對支持你的讀者朋友們說的嗎（純音樂拉長版）';
+    var tFinalVoice = '最終謝幕人聲（音效）：無憂／卓惟言／皇甫炎／落幕謝幕詞與掌聲';
 
-    // 1) 【返場演繹】標題下面放一排「結局音頻」。
+    // 1) 【返場演繹】標題下面放一排「結局音頻」（音頻與謝幕人聲音效各自獨立）。
     var headAt = pane.indexOf(ENDING_HEAD + '</div>');
     if (headAt >= 0) {
       var cut = headAt + (ENDING_HEAD + '</div>').length;
       var row = '<div class="qj-endcues"><span class="ml">結局音頻</span>' +
         btn('m', SIGN_SONG, fSign, tSign, '▶ 簽書會配樂') +
         btn('m', '來賓返場演繹', fGuest, '來賓返場演繹', '▶ 來賓返場演繹') +
-        btn('s', '最終謝幕', fFinal, tFinal, '▶ 最終謝幕') + '</div>';
+        btn('m', '最終謝幕', fFinalBgm, tFinalBgm, '▶ 最終謝幕（音頻）') +
+        btn('s', '最終謝幕人聲', fFinalVoice, tFinalVoice, '▶ 謝幕人聲（音效）') + '</div>';
       pane = pane.slice(0, cut) + row + pane.slice(cut);
     }
 
-    // 2) 原本沒寫名字的「▶ 音效」小按鈕，補上名字。
-    pane = pane.replace(/(data-n="結尾_最終謝幕"[^>]*>)▶ 音效(<\/button>)/, '$1▶ 音效：最終謝幕$2');
+    // 2) 原本「魏司瑤小姐，你還有什麼想對支持你的讀者朋友們說的嗎？」旁的小按鈕，
+    //    改為獨立的音樂軌（ch=m）並指向拉長純音樂版「最終謝幕_音頻.mp3」。
+    pane = pane.replace(
+      /<button class="mp"[^>]*data-n="結尾_最終謝幕"[^>]*>▶ 音效<\/button>/,
+      btn('m', '最終謝幕', fFinalBgm, tFinalBgm, '▶ 音頻：最終謝幕')
+    );
 
-    // 3) 這一幕最上面的清單也補上：環節 BGM 加「來賓返場演繹」、音效加「最終謝幕」，
-    //    《A Broken Heart Heals with Time》標明它就是簽書會配樂。
+    // 3) 「所有人與魏司瑤共同謝幕。」旁補上獨立的「最終謝幕人聲」音效鈕（ch=s）。
+    pane = pane.replace(
+      /(所有人與魏司瑤共同謝幕。)(<\/p>)/,
+      '$1<span class="iline-sfx">' + btn('s', '最終謝幕人聲', fFinalVoice, tFinalVoice, '▶ 音效：最終謝幕人聲') + '</span>$2'
+    );
+
+    // 4) 這一幕最上面的清單同步補齊：環節 BGM 加「來賓返場演繹」與「最終謝幕」，
+    //    《A Broken Heart Heals with Time》標明簽書會配樂；音效加「最終謝幕人聲」。
     var sfxAt = pane.indexOf('<span class="ml">音效</span>');
     if (sfxAt >= 0) {
       var sfxClose = pane.indexOf('</div>', sfxAt);
-      if (sfxClose >= 0) pane = pane.slice(0, sfxClose) + btn('s', '最終謝幕', fFinal, tFinal, '▶ 音效：最終謝幕') + pane.slice(sfxClose);
+      if (sfxClose >= 0) pane = pane.slice(0, sfxClose) + btn('s', '最終謝幕人聲', fFinalVoice, tFinalVoice, '▶ 音效：最終謝幕人聲') + pane.slice(sfxClose);
       var bgmClose = pane.lastIndexOf('</div>', sfxAt);
       var bgmAt = pane.indexOf('<span class="ml">環節 BGM</span>');
       if (bgmAt >= 0 && bgmClose > bgmAt) {
-        pane = pane.slice(0, bgmClose) + btn('m', '來賓返場演繹', fGuest, '來賓返場演繹', '▶ 音頻：來賓返場演繹') + pane.slice(bgmClose);
+        pane = pane.slice(0, bgmClose) +
+          btn('m', '來賓返場演繹', fGuest, '來賓返場演繹', '▶ 音頻：來賓返場演繹') +
+          btn('m', '最終謝幕', fFinalBgm, tFinalBgm, '▶ 音頻：最終謝幕') +
+          pane.slice(bgmClose);
         var top = pane.slice(0, bgmClose).replace('>▶ 音樂：' + SIGN_SONG + '</button>', '>▶ 音樂：' + SIGN_SONG + '（簽書會配樂）</button>');
         pane = top + pane.slice(bgmClose);
       }
     }
     return html.slice(0, at) + pane + html.slice(end);
+  }
+
+  // 播放「最終謝幕人聲」音效時（本身已帶完整配樂），若背景音樂還在播就自動平滑淡出，避免雙重配樂打架。
+  var lastFxName = '';
+
+  function initEndingAudioSync() {
+    var api = window.__qjrwAudio;
+    var fxEl = api && api.fx && api.fx();
+    if (!fxEl || fxEl.__qjFinalSync) return;
+    fxEl.__qjFinalSync = true;
+    lastFxName = '';
+    document.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('button.mp[data-ch="s"]') : null;
+      if (b) lastFxName = b.getAttribute('data-n') || '';
+    }, true);
+    var encVoice = encodeURIComponent(FINAL_VOICE_FILE);
+    fxEl.addEventListener('play', function () {
+      var s = fxEl.currentSrc || fxEl.src || '';
+      var isFinalVoice = lastFxName === '最終謝幕人聲' || s.indexOf(encVoice) >= 0 || s.indexOf(FINAL_VOICE_FILE) >= 0;
+      if (!isFinalVoice) return;
+      var bed = api.bed && api.bed();
+      if (bed && !bed.paused && !(api.fade && api.fade())) {
+        var fadeBtn = document.getElementById('bFade');
+        if (fadeBtn && !fadeBtn.disabled) fadeBtn.click();
+        else try { bed.pause(); } catch (e) {}
+      }
+    });
   }
 
   // ---------------- 播放列版面 ----------------
@@ -955,6 +1003,8 @@
 
   function injectTopButton() {
     if (!isUnlocked() || !document.body || document.getElementById('qj-top-btn')) return;
+    stopScrollAnim();
+    scrollCancelBound = false;
     topMemo = null;
     var b = document.createElement('button');
     b.id = 'qj-top-btn';
@@ -973,10 +1023,51 @@
     return window.pageYOffset || document.documentElement.scrollTop || (document.body && document.body.scrollTop) || 0;
   }
 
+  var scrollAnimId = 0;
+  var scrollCancelBound = false;
+
+  function stopScrollAnim() {
+    if (scrollAnimId) {
+      cancelAnimationFrame(scrollAnimId);
+      scrollAnimId = 0;
+    }
+  }
+
+  function jumpY(y) {
+    try { window.scrollTo({ top: y, behavior: 'instant' }); } catch (e) { window.scrollTo(0, y); }
+  }
+
   function scrollToY(y) {
+    stopScrollAnim();
+    var start = pageY();
+    var dist = y - start;
     var calm = false;
     try { calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
-    try { window.scrollTo({ top: y, behavior: calm ? 'auto' : 'smooth' }); } catch (e) { window.scrollTo(0, y); }
+    if (calm || Math.abs(dist) < 4 || typeof requestAnimationFrame !== 'function') {
+      jumpY(y);
+      return;
+    }
+    if (!scrollCancelBound) {
+      scrollCancelBound = true;
+      window.addEventListener('touchstart', stopScrollAnim, { passive: true });
+      window.addEventListener('wheel', stopScrollAnim, { passive: true });
+      window.addEventListener('keydown', stopScrollAnim, { passive: true });
+    }
+    // 固定在 80–160ms 內完成，即使長段落也能瞬間滾到位，同時保留方向感。
+    var dur = Math.min(160, Math.max(80, Math.round(Math.abs(dist) / 50)));
+    var getNow = (typeof performance !== 'undefined' && performance.now) ? function () { return performance.now(); } : Date.now;
+    var t0 = getNow();
+    function step() {
+      var p = Math.min(1, Math.max(0, (getNow() - t0) / dur));
+      var eased = 1 - Math.pow(1 - p, 3);
+      jumpY(Math.round(start + dist * eased));
+      if (p < 1) {
+        scrollAnimId = requestAnimationFrame(step);
+      } else {
+        scrollAnimId = 0;
+      }
+    }
+    scrollAnimId = requestAnimationFrame(step);
   }
 
   // 找出現在畫面最上面（頂部列下面）的那個段落。
